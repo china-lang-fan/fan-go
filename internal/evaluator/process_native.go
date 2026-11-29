@@ -2,10 +2,12 @@ package evaluator
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"fan/internal/object"
 )
@@ -48,6 +50,26 @@ func optionString(options object.Object, key string) (string, bool, error) {
 		return "", false, fmt.Errorf("选项 %s 必须是字符串", key)
 	}
 	return text.Value, true, nil
+}
+
+// optionInt 读取整数型选项（如 timeout 毫秒）。未提供或为空时返回 false。
+func optionInt(options object.Object, key string) (int64, bool, error) {
+	if options == nil || options == object.Null {
+		return 0, false, nil
+	}
+	dict, ok := options.(*object.Dict)
+	if !ok {
+		return 0, false, fmt.Errorf("执行选项必须是字典")
+	}
+	value, exists := dict.Get(&object.String{Value: key})
+	if !exists || value == object.Null {
+		return 0, false, nil
+	}
+	num, ok := value.(*object.Integer)
+	if !ok {
+		return 0, false, fmt.Errorf("选项 %s 必须是整数", key)
+	}
+	return num.Value, true, nil
 }
 
 func nativeProcessArgs(rt *Runtime, _ []object.Object) ([]object.Object, error) {
@@ -150,7 +172,24 @@ func nativeProcessExecute(_ *Runtime, args []object.Object) ([]object.Object, er
 	if len(args) >= 3 {
 		options = args[2]
 	}
-	cmd := exec.Command(command, cmdArgs...)
+	// timeout 为毫秒数；仅正数启用，0/缺省/非数值均视为不限时。
+	timeoutMs, timeoutSet, err := optionInt(options, "timeout")
+	if err != nil {
+		return nil, err
+	}
+
+	// 用 context 承载超时：正数时限时，否则用不取消的 context。
+	ctx := context.Background()
+	var cancel context.CancelFunc
+	if timeoutSet && timeoutMs > 0 {
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+	}
+	if cancel != nil {
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, command, cmdArgs...)
+	// 独立进程组：超时时整组杀死，避免只杀外壳而留下孙进程。
+	configureProcessGroup(cmd)
 	if cwd, _, err := optionString(options, "cwd"); err != nil {
 		return nil, err
 	} else if cwd != "" {
@@ -199,6 +238,14 @@ func nativeProcessExecute(_ *Runtime, args []object.Object) ([]object.Object, er
 	runErr := cmd.Run()
 	if runErr == nil {
 		return []object.Object{makeProcessResult(stdout.String(), stderr.String(), 0, true), object.Null}, nil
+	}
+	// 超时：context  deadline 触发，返回结构化失败结果 + 超时错误（对齐 Rust 端）。
+	if ctx.Err() == context.DeadlineExceeded {
+		result := makeProcessResult(stdout.String(), stderr.String(), -1, false)
+		return []object.Object{
+			result,
+			object.NewError(fmt.Sprintf("命令执行超时（%d 毫秒）", timeoutMs)),
+		}, nil
 	}
 	if exitErr, ok := runErr.(*exec.ExitError); ok {
 		return []object.Object{makeProcessResult(stdout.String(), stderr.String(), int64(exitErr.ExitCode()), false), object.Null}, nil
