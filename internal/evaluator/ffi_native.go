@@ -51,6 +51,23 @@ func parseCType(name string) (cType, error) {
 	}
 }
 
+// width 返回该 C 类型在原生内存中占据的字节宽度，用于读写前的缓冲边界检查。
+// ctVoid 无宽度（读写前已被单独拦截）。
+func (t cType) width() uintptr {
+	switch t {
+	case ctInt:
+		return unsafe.Sizeof(int64(0))
+	case ctFloat:
+		return unsafe.Sizeof(float64(0))
+	case ctByte:
+		return unsafe.Sizeof(byte(0))
+	case ctPtr:
+		return unsafe.Sizeof(unsafe.Pointer(nil))
+	default:
+		return 0
+	}
+}
+
 // symEntry 缓存函数符号地址与类型签名。
 type symEntry struct {
 	addr   uintptr
@@ -119,6 +136,49 @@ func (r *ffiRegistry) memPtr(id uint64) (unsafe.Pointer, error) {
 		return nil, fmt.Errorf("内存句柄无效或已释放")
 	}
 	return e.ptr, nil
+}
+
+// memEntry 取回内存登记项；句柄无效或已释放时报错。
+func (r *ffiRegistry) memEntry(id uint64) (*memEntry, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.mems[id]
+	if !ok {
+		return nil, fmt.Errorf("内存句柄无效或已释放")
+	}
+	return e, nil
+}
+
+// attachSize 为大小未知（登记长度为 0）的外部指针句柄声明容量。只允许声明一次；
+// 由 alloc/cstring 自管的缓冲容量固定（len>0），拒绝篡改，防止借改长度绕过检查。
+func (r *ffiRegistry) attachSize(id uint64, size int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.mems[id]
+	if !ok {
+		return fmt.Errorf("内存句柄无效或已释放")
+	}
+	if e.len != 0 {
+		return fmt.Errorf("该句柄已有确定大小（%d 字节），不能重复声明", e.len)
+	}
+	e.len = size
+	return nil
+}
+
+// checkBounds 校验句柄缓冲足以承载一个 ty 标量。
+//
+//   - 登记大小为 0：来自外部 C 函数返回的裸指针，宿主不知其长度，拒绝裸读写，
+//     提示先用 ffi.attachSize 声明大小。
+//   - 容量不足类型宽度：返回明确错误，避免 unsafe 越界读写破坏内存。
+func checkBounds(e *memEntry, ty cType) error {
+	need := int(ty.width())
+	if e.len == 0 {
+		return fmt.Errorf("该内存句柄大小未知（外部指针），请先用 ffi.attachSize 声明大小后再读写")
+	}
+	if e.len < need {
+		return fmt.Errorf("缓冲 %d 字节不足以读写该类型（需 %d 字节）", e.len, need)
+	}
+	return nil
 }
 
 // handleToPointer 返回句柄对应的 unsafe.Pointer（用于内存读写场景，全程保持
@@ -371,7 +431,30 @@ func nativeFFIFree(_ *Runtime, args []object.Object) ([]object.Object, error) {
 	if !ok {
 		return ffiFail("内存句柄无效或已释放"), nil
 	}
-	return []object.Object{object.Null}, nil
+	return ffiOk(object.Null), nil
+}
+
+// nativeFFIAttachSize 为外部 C 函数返回的、大小未知的裸指针句柄声明容量，
+// 声明后才能通过 ffi.read/ffi.write 做带边界检查的读写。
+func nativeFFIAttachSize(_ *Runtime, args []object.Object) ([]object.Object, error) {
+	h, err := asHandle(args[0])
+	if err != nil {
+		return ffiFail(err.Error()), nil
+	}
+	if h.KindTag != object.HandleKindMemory {
+		return ffiFail("ffi.attachSize 只能用于内存句柄"), nil
+	}
+	size, ok := args[1].(*object.Integer)
+	if !ok {
+		return ffiFail("字节数必须是整数"), nil
+	}
+	if size.Value <= 0 {
+		return ffiFail("声明的字节数必须为正数"), nil
+	}
+	if err := ffiReg.attachSize(h.ID, int(size.Value)); err != nil {
+		return ffiFail(err.Error()), nil
+	}
+	return ffiOk(object.Null), nil
 }
 
 func nativeFFIRead(_ *Runtime, args []object.Object) ([]object.Object, error) {
@@ -390,10 +473,14 @@ func nativeFFIRead(_ *Runtime, args []object.Object) ([]object.Object, error) {
 	if ty == ctVoid {
 		return ffiFail("void 不能读取"), nil
 	}
-	ptr, err := ffiReg.memPtr(h.ID)
+	entry, err := ffiReg.memEntry(h.ID)
 	if err != nil {
 		return ffiFail(err.Error()), nil
 	}
+	if err := checkBounds(entry, ty); err != nil {
+		return ffiFail(err.Error()), nil
+	}
+	ptr := entry.ptr
 	var v object.Object
 	switch ty {
 	case ctInt:
@@ -426,10 +513,14 @@ func nativeFFIWrite(_ *Runtime, args []object.Object) ([]object.Object, error) {
 	if err != nil {
 		return ffiFail(err.Error()), nil
 	}
-	ptr, err := ffiReg.memPtr(h.ID)
+	entry, err := ffiReg.memEntry(h.ID)
 	if err != nil {
 		return ffiFail(err.Error()), nil
 	}
+	if err := checkBounds(entry, ty); err != nil {
+		return ffiFail(err.Error()), nil
+	}
+	ptr := entry.ptr
 	val := unwrapNamed(args[2])
 	switch ty {
 	case ctInt:
@@ -465,7 +556,7 @@ func nativeFFIWrite(_ *Runtime, args []object.Object) ([]object.Object, error) {
 	default:
 		return ffiFail("void 不能写入"), nil
 	}
-	return []object.Object{object.Null}, nil
+	return ffiOk(object.Null), nil
 }
 
 func nativeFFICString(_ *Runtime, args []object.Object) ([]object.Object, error) {
@@ -484,16 +575,24 @@ func nativeFFIToCString(_ *Runtime, args []object.Object) ([]object.Object, erro
 	if err != nil {
 		return ffiFail(err.Error()), nil
 	}
-	ptr, err := ffiReg.memPtr(h.ID)
+	entry, err := ffiReg.memEntry(h.ID)
 	if err != nil {
 		return ffiFail(err.Error()), nil
 	}
-	// 默认按 NUL 结尾读取（strlen 语义）。
-	s := goStringFromC(ptr)
+	// 已知容量的自管缓冲（alloc/cstring）：NUL 扫描不得越过容量，避免读到相邻
+	// 内存；外部指针（len=0）维持 NUL 结尾契约（C 字符串自带边界）。
+	var cap_ int
+	if entry.len > 0 {
+		cap_ = entry.len
+	}
+	s, err := goStringFromCBounded(entry.ptr, cap_)
+	if err != nil {
+		return ffiFail(err.Error()), nil
+	}
 	return ffiOk(&object.String{Value: s}), nil
 }
 
-// goStringFromC 从 NUL 结尾的原生缓冲读取 Go 字符串。
+// goStringFromC 从 NUL 结尾的原生缓冲读取 Go 字符串（无界，仅用于 len=0 的外部指针）。
 func goStringFromC(ptr unsafe.Pointer) string {
 	if ptr == nil {
 		return ""
@@ -506,6 +605,25 @@ func goStringFromC(ptr unsafe.Pointer) string {
 	return string(unsafe.Slice((*byte)(ptr), n))
 }
 
+// goStringFromCBounded 从 NUL 结尾缓冲读取字符串；cap 大于 0 时扫描不超过该容量，
+// 容量内无 NUL 则报错而非越界；cap 为 0 时回退到标准 strlen 语义。
+func goStringFromCBounded(ptr unsafe.Pointer, cap int) (string, error) {
+	if ptr == nil {
+		return "", nil
+	}
+	if cap == 0 {
+		return goStringFromC(ptr), nil
+	}
+	n := 0
+	for n < cap && *(*byte)(unsafe.Add(ptr, n)) != 0 {
+		n++
+	}
+	if n == cap {
+		return "", fmt.Errorf("缓冲 %d 字节内缺少 NUL 结尾，无法按 C 字符串读取", cap)
+	}
+	return string(unsafe.Slice((*byte)(ptr), n)), nil
+}
+
 func init() {
 	RegisterNativeFunction("ffi.open", nativeFFIOpen)
 	RegisterNativeFunction("ffi.symbol", nativeFFISymbol)
@@ -515,5 +633,6 @@ func init() {
 	RegisterNativeFunction("ffi.read", nativeFFIRead)
 	RegisterNativeFunction("ffi.write", nativeFFIWrite)
 	RegisterNativeFunction("ffi.cstring", nativeFFICString)
+	RegisterNativeFunction("ffi.attachSize", nativeFFIAttachSize)
 	RegisterNativeFunction("ffi.toCString", nativeFFIToCString)
 }
