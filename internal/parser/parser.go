@@ -1851,11 +1851,15 @@ func (p *Parser) parseNativeFunctionStatement() ast.Statement {
 	if native == nil {
 		return nil
 	}
-	if p.cur.Type != token.FUNCTION {
-		p.addError(p.cur, "原生 声明后应为 函数 定义")
+	switch p.cur.Type {
+	case token.FUNCTION:
+		return p.parseFunctionStatement(native)
+	case token.CLASS:
+		return p.parseClassStatementWithNative(native)
+	default:
+		p.addError(p.cur, "原生 声明后应为 函数 或 模型 定义")
 		return nil
 	}
-	return p.parseFunctionStatement(native)
 }
 
 // parseNativeDecl 消费 `原生("模块.函数")`，返回原生绑定声明。
@@ -2274,6 +2278,12 @@ func isImplicitCallContinuation(t token.Type) bool {
 }
 
 func (p *Parser) parseClassStatement() ast.Statement {
+	return p.parseClassStatementWithNative(nil)
+}
+
+// parseClassStatementWithNative 解析模型定义；native 为
+// `定义 原生("宿主类型") 模型` 路径传入的模型级绑定。
+func (p *Parser) parseClassStatementWithNative(native *ast.NativeDecl) ast.Statement {
 	pos := ast.Position{Line: p.cur.Line, Column: p.cur.Column}
 	p.next()
 	if p.cur.Type != token.IDENT {
@@ -2285,6 +2295,7 @@ func (p *Parser) parseClassStatement() ast.Statement {
 	cls := &ast.ClassStmt{
 		Position: pos,
 		Name:     name,
+		Native:   native,
 	}
 	if p.cur.Type != token.NEWLINE && p.cur.Type != token.EOF {
 		p.addError(p.cur, "模型名后应换行")
@@ -2302,7 +2313,7 @@ func (p *Parser) parseClassStatement() ast.Statement {
 		case token.ILLEGAL:
 			p.addError(p.cur, "非法字符：%s", p.cur.Literal)
 			return nil
-		case token.PROPERTY, token.PUBLIC, token.PRIVATE:
+		case token.PROPERTY, token.PUBLIC, token.PRIVATE, token.LOCAL:
 			fieldVis := ast.VisFile
 			if p.cur.Type == token.PUBLIC || p.cur.Type == token.PRIVATE {
 				if p.cur.Type == token.PUBLIC {
@@ -2311,8 +2322,22 @@ func (p *Parser) parseClassStatement() ast.Statement {
 					fieldVis = ast.VisPrivate
 				}
 				p.next()
-				if p.cur.Type != token.PROPERTY {
+				if p.cur.Type != token.PROPERTY && p.cur.Type != token.LOCAL {
 					p.addError(p.cur, "可见性修饰后应为 属性 字段声明")
+					return nil
+				}
+			}
+			// 可选字段级原生契约键：原生("宿主字段") 属性 …
+			var nativeAlias *string
+			if p.cur.Type == token.LOCAL {
+				aliasDecl := p.parseNativeDecl()
+				if aliasDecl == nil {
+					return nil
+				}
+				alias := aliasDecl.Spec
+				nativeAlias = &alias
+				if p.cur.Type != token.PROPERTY {
+					p.addError(p.cur, "字段原生声明后应为 属性 字段声明")
 					return nil
 				}
 			}
@@ -2333,10 +2358,11 @@ func (p *Parser) parseClassStatement() ast.Statement {
 			nameToken := p.cur
 			p.next()
 			cls.Fields = append(cls.Fields, ast.FieldDecl{
-				Position:   ast.Position{Line: nameToken.Line, Column: nameToken.Column},
-				Name:       nameToken.Literal,
-				Type:       dt,
-				Visibility: fieldVis,
+				Position:    ast.Position{Line: nameToken.Line, Column: nameToken.Column},
+				Name:        nameToken.Literal,
+				Type:        dt,
+				Visibility:  fieldVis,
+				NativeAlias: nativeAlias,
 			})
 			if p.cur.Type != token.NEWLINE && p.cur.Type != token.EOF {
 				p.addError(p.cur, "字段声明应换行结束")

@@ -495,6 +495,6 @@ func TestNativeDeclHardRules(t *testing.T) {
 	expectError(t, `定义 原生("a", "b") 函数 f()\n结束`)
 	// 括号内不能是变量
 	expectError(t, `定义 原生(x) 函数 f()\n结束`)
-	// 原生 声明后必须是 函数
-	expectError(t, `定义 原生("打印") 模型 甲\n结束`)
+	// 原生 声明后必须是 函数 或 模型
+	expectError(t, `定义 原生("打印") 变量 甲 = 1`)
 }

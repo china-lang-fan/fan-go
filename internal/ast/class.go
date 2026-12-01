@@ -10,6 +10,9 @@ type FieldDecl struct {
 	Name       string
 	Type       DeclType
 	Visibility Visibility
+	// NativeAlias 是字段级原生契约键：`原生("宿主字段") 属性 …`；无声明时为 nil，
+	// 契约键默认等于字段名。
+	NativeAlias *string
 }
 
 type ClassStmt struct {
@@ -18,6 +21,8 @@ type ClassStmt struct {
 	Fields   []FieldDecl
 	Embeds   []string
 	Tags     []*TagExpr
+	// Native 是模型级原生绑定：`定义 原生("宿主类型") 模型 …`；普通模型为 nil。
+	Native *NativeDecl
 }
 
 type MethodDef struct {

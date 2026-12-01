@@ -19,6 +19,8 @@ type Class struct {
 	Parent       *Environment
 	TagInstances []object.Object
 	Impl         tagsys.Callable
+	// NativeName 是模型级原生契约名（`定义 原生("宿主类型") 模型 …`）；普通模型为 ""。
+	NativeName string
 	// SourceFile 是模型定义所在文件的绝对路径，用于文件私有可见性判断。
 	SourceFile string
 }
@@ -159,6 +161,14 @@ func (i *Instance) Inspect() string {
 	return fmt.Sprintf("<%s 实例>", i.Class.Name)
 }
 
+// nativeSpecOf 取模型级原生契约名；无绑定返回空串。
+func nativeSpecOf(native *ast.NativeDecl) string {
+	if native == nil {
+		return ""
+	}
+	return native.Spec
+}
+
 func evalClassStmt(stmt *ast.ClassStmt, env *Environment) (object.Object, error) {
 	cls := &Class{
 		Name:       stmt.Name,
@@ -167,6 +177,7 @@ func evalClassStmt(stmt *ast.ClassStmt, env *Environment) (object.Object, error)
 		MethodVis:  map[string]ast.Visibility{},
 		Embeds:     nil,
 		Parent:     env,
+		NativeName: nativeSpecOf(stmt.Native),
 		SourceFile: env.SourceFile,
 	}
 	for _, embedName := range stmt.Embeds {
@@ -188,6 +199,7 @@ func evalClassStmt(stmt *ast.ClassStmt, env *Environment) (object.Object, error)
 			existingCls.Fields = cls.Fields
 			existingCls.Embeds = cls.Embeds
 			existingCls.Parent = env
+			existingCls.NativeName = cls.NativeName
 			existingCls.TagInstances = append(existingCls.TagInstances, cls.TagInstances...)
 			existingCls.Impl = cls.Impl
 			return existingCls, nil
