@@ -212,7 +212,7 @@ var keywords = map[string]Type{
 	"类型":   TYPEDEF,
 	"嵌入":   EMBED,
 	"属性":   PROPERTY,
-	"本地":   LOCAL,
+	"原生":   LOCAL,
 }
 
 func Lookup(ident string) (Type, bool) {

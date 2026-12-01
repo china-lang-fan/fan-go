@@ -12,7 +12,7 @@ type Parameter struct {
 	Default  Expression
 }
 
-// NativeDecl 表示 `定义 本地("模块.函数") 函数 ...` 中的本地（native）绑定。
+// NativeDecl 表示 `定义 原生("模块.函数") 函数 ...` 中的原生（native）绑定。
 // Spec 是源码里的原始字符串；解析期按第一个 "." 拆成模块前缀（可空）与原生函数名。
 type NativeDecl struct {
 	Spec   string
@@ -21,7 +21,7 @@ type NativeDecl struct {
 	Position
 }
 
-// ParseNativeDecl 按第一个 "." 拆分绑定字符串，构造本地声明。
+// ParseNativeDecl 按第一个 "." 拆分绑定字符串，构造原生声明。
 func ParseNativeDecl(spec string, pos Position) NativeDecl {
 	module, name := "", spec
 	if idx := strings.Index(spec, "."); idx > 0 && idx < len(spec)-1 {
