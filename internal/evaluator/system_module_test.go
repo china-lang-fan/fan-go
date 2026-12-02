@@ -8,8 +8,8 @@ import (
 )
 
 func TestSystemModuleWrapsNativeFunctions(t *testing.T) {
-	env := setupSDKModuleEnv(t, "系统.凡")
-	src := `导入 "库/系统" 作为 系统
+	env := setupSDKModuleEnv(t, "基础/系统.凡")
+	src := `导入 "基础/系统" 作为 系统
 变量 结果 = []
 结果 = 追加(结果, 系统.类型名("x"))
 结果 = 追加(结果, 系统.截断(1.8))

@@ -10,13 +10,13 @@ import (
 
 func setupMathModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "数学.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "数学/数学.凡")
 }
 
 func evalMathModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupMathModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/数学" 作为 数学模块
+	progAST, errs := parser.ParseProgram(`导入 "数学/数学" 作为 数学模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)

@@ -12,13 +12,13 @@ import (
 
 func setupProcessModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "转换.凡", "进程.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "编解码/编解码.凡", "输入输出/进程.凡")
 }
 
 func evalProcessModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupProcessModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/进程" 作为 进程模块
+	progAST, errs := parser.ParseProgram(`导入 "输入输出/进程" 作为 进程模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)

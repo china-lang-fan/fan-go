@@ -911,7 +911,11 @@ func (p *Parser) parsePostfix(left ast.Expression) ast.Expression {
 			if !ok {
 				return nil
 			}
-			left = &ast.CallExpr{Position: pos, Callee: left, Args: args}
+			call := &ast.CallExpr{Position: pos, Callee: left, Args: args}
+			left = p.parseSegmentedTail(call)
+			if left == nil {
+				return nil
+			}
 		case token.LBRACE:
 			// 模型复合字面量：标识符{字段: 值}（{ 必须紧邻标识符，无空白）。
 			// 带空白时仍按字典字面量处理，避免与隐式调用混淆。
@@ -936,6 +940,67 @@ func (p *Parser) parsePostfix(left ast.Expression) ast.Expression {
 			return left
 		}
 	}
+}
+
+// parseSegmentedTail 续接显式分段调用的后续各段，对称 Rust 的 parse_segmented_tail。
+// 仅当段间紧邻（无空白）时才构成分段调用，带空白则按“先调用再取成员/普通标识符”处理。
+// 产出的 ImplicitReceiverCallExpr / MemberExpr 链由求值器 collectMixfixCallChain 识别。
+func (p *Parser) parseSegmentedTail(call *ast.CallExpr) ast.Expression {
+	segments := 1
+	current := ast.Expression(call)
+	for {
+		var connector string
+		switch {
+		case p.cur.Type == token.MEMBER && !p.cur.LeadingSpace:
+			if p.peek.Type != token.IDENT && !isTypeToken(p.peek.Type) {
+				return current
+			}
+			connector = p.cur.Literal
+			p.next()
+		case p.cur.Type == token.IDENT && !p.cur.LeadingSpace:
+			connector = ""
+		default:
+			return current
+		}
+		name := p.cur.Literal
+		pos := ast.Position{Line: p.cur.Line, Column: p.cur.Column}
+		p.next()
+		var args []ast.Expression
+		hasParen := p.cur.Type == token.LPAREN && !p.cur.LeadingSpace
+		if hasParen {
+			var ok bool
+			args, ok = p.parseArgs()
+			if !ok {
+				return nil
+			}
+		}
+		if hasParen {
+			current = &ast.ImplicitReceiverCallExpr{
+				Position:  pos,
+				Receiver:  current,
+				Name:      name,
+				Args:      args,
+				Connector: connector,
+				Spaced:    false,
+			}
+		} else {
+			// 无括号末段：仅允许出现在链尾。
+			current = &ast.MemberExpr{
+				Position:  pos,
+				Object:    current,
+				Name:      name,
+				Connector: connector,
+				Spaced:    false,
+			}
+			segments++
+			break
+		}
+		segments++
+	}
+	if segments == 1 {
+		return call
+	}
+	return current
 }
 
 // isCompositeModel 判断 postfix 左侧表达式是否可作为模型复合字面量的模型名：

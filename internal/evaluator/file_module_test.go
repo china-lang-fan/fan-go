@@ -12,13 +12,13 @@ import (
 
 func setupFileModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "文件.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "输入输出/文件.凡")
 }
 
 func evalFileModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupFileModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/文件" 作为 文件模块
+	progAST, errs := parser.ParseProgram(`导入 "输入输出/文件" 作为 文件模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)

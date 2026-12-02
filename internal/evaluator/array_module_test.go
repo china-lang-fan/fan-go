@@ -10,13 +10,13 @@ import (
 
 func setupArrayModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "字符串.凡", "数组.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "文本/字符串.凡", "集合/数组.凡")
 }
 
 func evalArrayModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupArrayModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/数组" 作为 数组模块
+	progAST, errs := parser.ParseProgram(`导入 "集合/数组" 作为 数组模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)

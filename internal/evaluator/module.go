@@ -84,7 +84,7 @@ func hasFanExtension(path string) bool {
 }
 
 // dependencyDirs 从脚本目录逐级上溯，定位项目根的 `依赖/` 目录，返回其中各
-// 第三方包根。包根即模块搜索根，使包内 `库/...` 布局可用根相对路径导入。
+// 第三方包根。包根即模块搜索根，使包内根相对布局（主题目录/模块）可用根相对路径导入。
 // 与 Rust 版 fan-eval::module::dependency_dirs 对称（纯文件约定，不解析清单）。
 func dependencyDirs(base string) []string {
 	const depsDir = "依赖"

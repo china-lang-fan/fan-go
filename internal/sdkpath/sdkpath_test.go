@@ -6,12 +6,16 @@ import (
 	"testing"
 )
 
-// 在临时目录构造一个含 库/ 子目录的假 fan-sdk，返回其根路径。
+// 在临时目录构造一个含 基础/系统.凡 锚点的假 fan-sdk，返回其根路径。
 func writeFakeSDK(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "库"), 0o700); err != nil {
+	markerPath := filepath.Join(root, marker)
+	if err := os.MkdirAll(filepath.Dir(markerPath), 0o700); err != nil {
 		t.Fatalf("构造假 sdk 失败：%v", err)
+	}
+	if err := os.WriteFile(markerPath, []byte("结束\n"), 0o600); err != nil {
+		t.Fatalf("写入锚点文件失败：%v", err)
 	}
 	return root
 }
@@ -30,8 +34,8 @@ func TestRootFromEnv(t *testing.T) {
 	}
 }
 
-func TestRootEnvWithoutLibDirIgnored(t *testing.T) {
-	// FAN_SDK 指向不含 库/ 的目录时应被忽略，转而走上溯逻辑；
+func TestRootEnvWithoutMarkerIgnored(t *testing.T) {
+	// FAN_SDK 指向不含 基础/系统.凡 锚点的目录时应被忽略，转而走上溯逻辑；
 	// 这里同时给一个有效的上溯 fan-sdk，验证忽略后能回退成功。
 	invalid := t.TempDir()
 	t.Setenv("FAN_SDK", invalid)
@@ -45,8 +49,12 @@ func TestRootEnvWithoutLibDirIgnored(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(origWd) })
 
 	sdk := filepath.Join(work, "fan-sdk")
-	if err := os.MkdirAll(filepath.Join(sdk, "库"), 0o700); err != nil {
+	markerPath := filepath.Join(sdk, marker)
+	if err := os.MkdirAll(filepath.Dir(markerPath), 0o700); err != nil {
 		t.Fatalf("构造上溯 fan-sdk 失败：%v", err)
+	}
+	if err := os.WriteFile(markerPath, []byte("结束\n"), 0o600); err != nil {
+		t.Fatalf("写入锚点文件失败：%v", err)
 	}
 
 	got, err := Root()
@@ -72,16 +80,16 @@ func TestRootNotFound(t *testing.T) {
 	}
 }
 
-func TestLibFile(t *testing.T) {
+func TestModuleFile(t *testing.T) {
 	fake := writeFakeSDK(t)
 	t.Setenv("FAN_SDK", fake)
 
-	got, err := LibFile("系统.凡")
+	got, err := ModuleFile("基础/系统.凡")
 	if err != nil {
-		t.Fatalf("LibFile 不应报错：%v", err)
+		t.Fatalf("ModuleFile 不应报错：%v", err)
 	}
-	want := filepath.Join(fake, "库", "系统.凡")
+	want := filepath.Join(fake, "基础", "系统.凡")
 	if got != want {
-		t.Fatalf("LibFile 路径错误：得到 %s，期望 %s", got, want)
+		t.Fatalf("ModuleFile 路径错误：得到 %s，期望 %s", got, want)
 	}
 }

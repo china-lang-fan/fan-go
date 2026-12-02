@@ -10,13 +10,13 @@ import (
 
 func setupRegexModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "正则.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "文本/正则.凡")
 }
 
 func evalRegexModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupRegexModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/正则" 作为 正则模块
+	progAST, errs := parser.ParseProgram(`导入 "文本/正则" 作为 正则模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)

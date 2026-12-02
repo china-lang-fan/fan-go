@@ -10,13 +10,13 @@ import (
 
 func setupDateModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "时间.凡", "日期.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "时间/时间.凡")
 }
 
 func evalDateModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupDateModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/日期" 作为 日期模块
+	progAST, errs := parser.ParseProgram(`导入 "时间/时间" 作为 日期模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)
@@ -31,7 +31,7 @@ func evalDateModule(t *testing.T, src string) object.Object {
 
 func TestDateModuleBasic(t *testing.T) {
 	src := `变量 时间戳, 错误值 = 日期模块.从年月日(2020, 1, 1)
-日期模块.格式化日期(时间戳)`
+日期模块.格式化(时间戳, 日期模块.日期格式)`
 	if got := evalDateModule(t, src).Inspect(); got != "2020-01-01" {
 		t.Fatalf("结果为 %s，期望 2020-01-01", got)
 	}

@@ -10,13 +10,13 @@ import (
 
 func setupRandomModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "字符串.凡", "数组.凡", "随机.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "文本/字符串.凡", "集合/数组.凡", "数学/随机.凡")
 }
 
 func evalRandomModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupRandomModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/随机" 作为 随机模块
+	progAST, errs := parser.ParseProgram(`导入 "数学/随机" 作为 随机模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)

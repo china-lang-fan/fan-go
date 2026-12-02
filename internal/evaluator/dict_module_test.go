@@ -10,13 +10,13 @@ import (
 
 func setupDictModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "字典.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "集合/字典.凡")
 }
 
 func evalDictModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupDictModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/字典" 作为 字典模块
+	progAST, errs := parser.ParseProgram(`导入 "集合/字典" 作为 字典模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)

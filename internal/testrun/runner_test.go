@@ -12,30 +12,30 @@ import (
 	"fan/internal/sdkpath"
 )
 
-func copySDKFile(t *testing.T, dir, name string) {
+func copySDKFile(t *testing.T, dir, relPath string) {
 	t.Helper()
-	libDir := filepath.Join(dir, "库")
-	if err := os.MkdirAll(libDir, 0o700); err != nil {
-		t.Fatalf("创建临时 库 目录失败：%v", err)
-	}
-	srcPath, err := sdkpath.LibFile(name)
+	srcPath, err := sdkpath.ModuleFile(relPath)
 	if err != nil {
-		t.Fatalf("定位 库/%s 失败：%v", name, err)
+		t.Fatalf("定位 %s 失败：%v", relPath, err)
 	}
 	data, err := os.ReadFile(srcPath)
 	if err != nil {
-		t.Fatalf("读取 库/%s 失败：%v", name, err)
+		t.Fatalf("读取 %s 失败：%v", relPath, err)
 	}
-	if err := os.WriteFile(filepath.Join(libDir, name), data, 0600); err != nil {
-		t.Fatalf("写入 库/%s 失败：%v", name, err)
+	dst := filepath.Join(dir, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		t.Fatalf("创建模块目录失败：%v", err)
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		t.Fatalf("写入 %s 失败：%v", relPath, err)
 	}
 }
 
 func TestRunnerPassingAndFailing(t *testing.T) {
 	dir := t.TempDir()
-	copySDKFile(t, dir, "系统.凡")
-	copySDKFile(t, dir, "测试.凡")
-	src := `导入 "库/测试" 作为 断言模块
+	copySDKFile(t, dir, "基础/系统.凡")
+	copySDKFile(t, dir, "基础/测试.凡")
+	src := `导入 "基础/测试" 作为 断言模块
 
 函数 测试通过()
     断言模块.断言相等(1, 1)
@@ -45,7 +45,7 @@ func TestRunnerPassingAndFailing(t *testing.T) {
     断言模块.断言相等(1, 2)
 结束
 `
-	if err := os.WriteFile(filepath.Join(dir, "示例_测试.凡"), []byte(src), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "示例_测试.凡"), []byte(src), 0o600); err != nil {
 		t.Fatalf("写入测试文件失败：%v", err)
 	}
 	var out bytes.Buffer
@@ -72,16 +72,16 @@ func TestRunnerPassingAndFailing(t *testing.T) {
 
 func TestRunnerTaggedTest(t *testing.T) {
 	dir := t.TempDir()
-	copySDKFile(t, dir, "系统.凡")
-	copySDKFile(t, dir, "测试.凡")
-	src := `导入 "库/测试" 作为 断言模块
+	copySDKFile(t, dir, "基础/系统.凡")
+	copySDKFile(t, dir, "基础/测试.凡")
+	src := `导入 "基础/测试" 作为 断言模块
 
 @测试
 函数 标签用例()
     断言模块.断言为真(真)
 结束
 `
-	if err := os.WriteFile(filepath.Join(dir, "标签_测试.凡"), []byte(src), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "标签_测试.凡"), []byte(src), 0o600); err != nil {
 		t.Fatalf("写入测试文件失败：%v", err)
 	}
 	progAST, parseErrs := parser.ParseProgram(src)
@@ -111,7 +111,7 @@ func TestRunnerTaggedTest(t *testing.T) {
 
 func TestRunnerSetupError(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "坏_测试.凡"), []byte("函数 测试坏("), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "坏_测试.凡"), []byte("函数 测试坏("), 0o600); err != nil {
 		t.Fatalf("写入测试文件失败：%v", err)
 	}
 	results, err := Runner{Out: &bytes.Buffer{}}.Run(dir)

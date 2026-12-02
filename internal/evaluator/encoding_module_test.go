@@ -10,13 +10,13 @@ import (
 
 func setupEncodingModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "系统.凡", "编码.凡")
+	return setupSDKModuleEnv(t, "基础/系统.凡", "编解码/编解码.凡")
 }
 
 func evalEncodingModule(t *testing.T, src string) object.Object {
 	t.Helper()
 	env := setupEncodingModule(t)
-	progAST, errs := parser.ParseProgram(`导入 "库/编码" 作为 编码模块
+	progAST, errs := parser.ParseProgram(`导入 "编解码/编解码" 作为 编码模块
 ` + src)
 	if len(errs) > 0 {
 		t.Fatalf("解析失败：%v", errs)
