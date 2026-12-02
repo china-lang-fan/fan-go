@@ -10,7 +10,14 @@ import (
 
 func setupMathModule(t *testing.T) *Environment {
 	t.Helper()
-	return setupSDKModuleEnv(t, "基础/系统.凡", "数学/数学.凡")
+	// 数学模块的中位数复用 集合/数组 的排序，数组又依赖 文本/字符串，
+	// 故按传递依赖把整条模块链一起装入临时 SDK。
+	return setupSDKModuleEnv(t,
+		"基础/系统.凡",
+		"文本/字符串.凡",
+		"集合/数组.凡",
+		"数学/数学.凡",
+	)
 }
 
 func evalMathModule(t *testing.T, src string) object.Object {
