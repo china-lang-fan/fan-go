@@ -82,24 +82,61 @@ type memEntry struct {
 	ptr     unsafe.Pointer
 	len     int
 	cstring bool
-	// Go 后备数组：alloc/cstring 用 make 分配，由它保活防止 GC 回收；
-	// free 时只需从注册表摘除，Go GC 自动回收，绝不跨分配器释放。
+	// 关联的结构体布局 id（allocStruct/bindLayout 写入），无则为 0。
+	layout uint64
+	// 内存归属：true=宿主自管（alloc/allocStruct/cstring，Go 切片支撑），
+	// false=外部 C 函数返回的裸指针，宿主不拥有、拒绝回收。
+	owned bool
+	// Go 后备数组：alloc/cstring/allocStruct 用 make 分配，由它保活防止 GC
+	// 回收；free 时只需从注册表摘除，Go GC 自动回收，绝不跨分配器释放。
 	backing []byte
+}
+
+// fieldType 描述字段类型：受支持的标量，或嵌套结构体（指向另一布局）。
+type fieldType struct {
+	scalar cType
+	// nested 为 0 表示标量字段；非 0 表示嵌套布局句柄 id。
+	nested uint64
+}
+
+// field 是结构体中的一个字段：名字、类型与宿主计算出的偏移。
+type field struct {
+	name   string
+	ty     fieldType
+	offset int
+}
+
+// structLayout 是一张 C 结构体布局图纸：字段表（保序）、总大小与整体对齐。
+type structLayout struct {
+	fields []field
+	size   int
+	align  int
+}
+
+func (l *structLayout) field(name string) *field {
+	for i := range l.fields {
+		if l.fields[i].name == name {
+			return &l.fields[i]
+		}
+	}
+	return nil
 }
 
 // ffiRegistry 登记已加载库、函数符号与原生内存。库句柄用 uintptr 持有，
 // purego 的 Dlopen 返回的句柄在 Dlclose 前有效；这里显式保活直到关闭。
 type ffiRegistry struct {
-	mu   sync.Mutex
-	libs map[uint64]uintptr
-	syms map[uint64]*symEntry
-	mems map[uint64]*memEntry
+	mu      sync.Mutex
+	libs    map[uint64]uintptr
+	syms    map[uint64]*symEntry
+	mems    map[uint64]*memEntry
+	layouts map[uint64]*structLayout
 }
 
 var ffiReg = &ffiRegistry{
-	libs: map[uint64]uintptr{},
-	syms: map[uint64]*symEntry{},
-	mems: map[uint64]*memEntry{},
+	libs:    map[uint64]uintptr{},
+	syms:    map[uint64]*symEntry{},
+	mems:    map[uint64]*memEntry{},
+	layouts: map[uint64]*structLayout{},
 }
 
 func asHandle(o object.Object) (*object.Handle, error) {
@@ -110,22 +147,36 @@ func asHandle(o object.Object) (*object.Handle, error) {
 	return h, nil
 }
 
-// registerMem 登记一块原生内存并返回内存句柄。
-func (r *ffiRegistry) registerMem(p unsafe.Pointer, n int, cstring bool) *object.Handle {
+// registerOwnedMem 登记一块宿主自管的原生内存（alloc/allocStruct/cstring 产出）。
+// owned=true，回收只摘表、由 Go GC 回收后备切片。
+func (r *ffiRegistry) registerOwnedMem(p unsafe.Pointer, backing []byte, n int, cstring bool, layout uint64) *object.Handle {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	h := object.NewHandle(object.HandleKindMemory)
-	r.mems[h.ID] = &memEntry{ptr: p, len: n, cstring: cstring}
+	r.mems[h.ID] = &memEntry{
+		ptr: p, len: n, cstring: cstring, layout: layout, owned: true, backing: backing,
+	}
 	return h
+}
+
+// registerExternalMem 登记外部 C 函数返回的裸指针（初始长度未知）。
+// owned=false：宿主不拥有该内存，拒绝回收，仅做读写边界登记。
+func (r *ffiRegistry) registerExternalMem(p unsafe.Pointer) *object.Handle {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := object.NewHandle(object.HandleKindMemory)
+	r.mems[h.ID] = &memEntry{ptr: p, len: 0, owned: false}
+	return h
+}
+
+// registerMem 登记一块原生内存并返回内存句柄（外部指针，保留供 FFI 返回路径使用）。
+func (r *ffiRegistry) registerMem(p unsafe.Pointer, n int, cstring bool) *object.Handle {
+	return r.registerExternalMem(p)
 }
 
 // registerMemGo 登记一块由 Go 切片支撑的缓冲，保留切片引用以防 GC 回收。
 func (r *ffiRegistry) registerMemGo(backing []byte, p unsafe.Pointer, n int) *object.Handle {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	h := object.NewHandle(object.HandleKindMemory)
-	r.mems[h.ID] = &memEntry{ptr: p, len: n, backing: backing}
-	return h
+	return r.registerOwnedMem(p, backing, n, false, 0)
 }
 
 func (r *ffiRegistry) memPtr(id uint64) (unsafe.Pointer, error) {
@@ -423,15 +474,26 @@ func nativeFFIFree(_ *Runtime, args []object.Object) ([]object.Object, error) {
 		return ffiFail("ffi.free 只能释放内存句柄"), nil
 	}
 	ffiReg.mu.Lock()
-	_, ok := ffiReg.mems[h.ID]
-	if ok {
-		delete(ffiReg.mems, h.ID)
-	}
-	ffiReg.mu.Unlock()
+	entry, ok := ffiReg.mems[h.ID]
 	if !ok {
+		ffiReg.mu.Unlock()
 		return ffiFail("内存句柄无效或已释放"), nil
 	}
+	// 外部所有的指针拒绝回收，登记项保留，杜绝跨分配器释放。
+	if !entry.owned {
+		ffiReg.mu.Unlock()
+		return ffiFail("外部内存不由宿主分配，不能用 ffi.free/ffi.freeStruct 释放，请用对应 C 库的释放函数"), nil
+	}
+	delete(ffiReg.mems, h.ID)
+	ffiReg.mu.Unlock()
+	// 后备切片随 entry 失去引用由 Go GC 回收，不做任何跨分配器 free。
 	return ffiOk(object.Null), nil
+}
+
+// nativeFFIFreeStruct 与 nativeFFIFree 共用释放逻辑与来源防护，仅在命名上
+// 与 ffi.allocStruct 配对。
+func nativeFFIFreeStruct(rt *Runtime, args []object.Object) ([]object.Object, error) {
+	return nativeFFIFree(rt, args)
 }
 
 // nativeFFIAttachSize 为外部 C 函数返回的、大小未知的裸指针句柄声明容量，
