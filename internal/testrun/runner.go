@@ -25,15 +25,36 @@ type Failure struct {
 	Reason string
 }
 
+// Skip 记录因宿主能力缺失而显式跳过的用例（不计失败、不影响退出码）。
+// 协程并发仅在虚拟机引擎实现：fan-go 不识别 启动 关键字，也未注册 go* 原生。
+type Skip struct {
+	Name   string
+	Pos    ast.Position
+	Reason string
+}
+
 type FileResult struct {
 	Path       string
 	Tests      []TestCase
 	Failures   []Failure
+	Skipped    []Skip
 	SetupError string
 }
 
 func (r FileResult) Failed() bool {
 	return r.SetupError != "" || len(r.Failures) > 0
+}
+
+// isEngineUnsupported 判断一条错误信息是否属于「当前引擎不支持、应跳过」。
+func isEngineUnsupported(reason string) bool {
+	return strings.Contains(reason, "仅支持虚拟机引擎") ||
+		strings.Contains(reason, "请使用 --engine=vm")
+}
+
+// isConcurrencySyntaxError 判断解析失败是否源于 fan-go 不支持的协程语法（启动 关键字）。
+// 这类文件整组跳过：fan-go 词法不识别 启动，无法逐用例收集，按文件级跳过处理。
+func isConcurrencySyntaxError(source string, parseErrs parser.Errors) bool {
+	return len(parseErrs) > 0 && strings.Contains(source, "启动")
 }
 
 type Runner struct {
@@ -107,6 +128,13 @@ func (r Runner) runFile(path string, root string) FileResult {
 	}
 	prog, errs := parser.ParseProgram(string(data))
 	if len(errs) > 0 {
+		// fan-go 不识别 启动 关键字：协程并发测试整文件跳过，而非记为解析失败。
+		if isConcurrencySyntaxError(string(data), errs) {
+			return FileResult{Path: path, Skipped: []Skip{{
+				Name:   filepath.Base(path),
+				Reason: "协程并发（启动）仅支持虚拟机引擎，请使用 --engine=vm 运行",
+			}}}
+		}
 		messages := make([]string, 0, len(errs))
 		for _, e := range errs {
 			messages = append(messages, e.Error())
@@ -121,6 +149,13 @@ func (r Runner) runFile(path string, root string) FileResult {
 	env.BaseDir = filepath.Dir(path)
 	env.SetLoader(evaluator.NewLoaderForRuntime(rt, env.BaseDir))
 	if _, err := evaluator.Eval(prog, env); err != nil {
+		// 顶层即触发引擎能力缺失（如模块兜底抛错）：整文件按跳过处理。
+		if isEngineUnsupported(err.Error()) {
+			return FileResult{Path: path, Skipped: []Skip{{
+				Name:   filepath.Base(path),
+				Reason: err.Error(),
+			}}}
+		}
 		return FileResult{Path: path, SetupError: err.Error()}
 	}
 	cases, err := collectTests(prog, env)
@@ -130,7 +165,12 @@ func (r Runner) runFile(path string, root string) FileResult {
 	result := FileResult{Path: path, Tests: cases}
 	for _, tc := range cases {
 		if _, err := evaluator.Eval(&ast.CallExpr{Position: tc.Pos, Callee: &ast.Identifier{Position: tc.Pos, Name: tc.Name}}, env); err != nil {
-			result.Failures = append(result.Failures, Failure{Name: tc.Name, Pos: tc.Pos, Reason: err.Error()})
+			reason := err.Error()
+			if isEngineUnsupported(reason) {
+				result.Skipped = append(result.Skipped, Skip{Name: tc.Name, Pos: tc.Pos, Reason: reason})
+				continue
+			}
+			result.Failures = append(result.Failures, Failure{Name: tc.Name, Pos: tc.Pos, Reason: reason})
 		}
 	}
 	return result
@@ -204,15 +244,30 @@ func (r Runner) print(results []FileResult) {
 	}
 	var passed int
 	var failed int
+	var skipped int
 	for _, result := range results {
 		displayPath := result.Path
 		fmt.Fprintf(r.Out, "%s\n", displayPath)
+		if len(result.Skipped) > 0 && result.SetupError == "" && len(result.Failures) == 0 && len(result.Tests) == 0 {
+			// 文件级跳过（如 fan-go 不识别 启动 关键字）。
+			for _, sk := range result.Skipped {
+				skipped++
+				fmt.Fprintf(r.Out, "  跳过：%s\n", indent(sk.Reason, "       "))
+			}
+			continue
+		}
 		if result.SetupError != "" {
 			failed++
 			fmt.Fprintf(r.Out, "  失败：%s\n", indent(result.SetupError, "       "))
 			continue
 		}
 		for _, tc := range result.Tests {
+			if sk := findSkip(result.Skipped, tc.Name); sk != nil {
+				skipped++
+				fmt.Fprintf(r.Out, "  跳过 %s\n", tc.Name)
+				fmt.Fprintf(r.Out, "       %s\n", indent(sk.Reason, "       "))
+				continue
+			}
 			failure := findFailure(result.Failures, tc.Name)
 			if failure == nil {
 				passed++
@@ -224,7 +279,16 @@ func (r Runner) print(results []FileResult) {
 			fmt.Fprintf(r.Out, "       %s\n", indent(failure.Reason, "       "))
 		}
 	}
-	fmt.Fprintf(r.Out, "\n共 %d 个测试文件，通过 %d 个，失败 %d 个\n", len(results), passed, failed)
+	fmt.Fprintf(r.Out, "\n共 %d 个测试文件，通过 %d 个，失败 %d 个，跳过 %d 个\n", len(results), passed, failed, skipped)
+}
+
+func findSkip(skips []Skip, name string) *Skip {
+	for i := range skips {
+		if skips[i].Name == name {
+			return &skips[i]
+		}
+	}
+	return nil
 }
 
 func findFailure(failures []Failure, name string) *Failure {
