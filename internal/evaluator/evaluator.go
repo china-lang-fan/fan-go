@@ -715,6 +715,10 @@ func evalEq(pos ast.Position, left, right object.Object) (object.Object, error) 
 		return object.BoolOf(dictEqual(left.(*object.Dict), right.(*object.Dict))), nil
 	case object.KindError:
 		return object.BoolOf(left.(*object.Error).Message == right.(*object.Error).Message), nil
+	case object.KindHandle:
+		// 句柄按宿主资源登记项的唯一 id 判等（复制体共享同一 id），与 fan-rust 的
+		// Object::Handle 按 id 判等语义对齐；句柄不参与大小比较与算术。
+		return object.BoolOf(left.(*object.Handle).ID == right.(*object.Handle).ID), nil
 	}
 	return nil, &EvalError{Pos: pos, Reason: fmt.Sprintf("不支持 %s 比较", left.Kind())}
 }
