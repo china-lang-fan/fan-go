@@ -1818,7 +1818,11 @@ func (p *Parser) parseMember(left ast.Expression) ast.Expression {
 		if !ok {
 			return nil
 		}
-		return p.parsePostfix(&ast.CallExpr{Position: pos, Callee: node, Args: args})
+		call := &ast.CallExpr{Position: pos, Callee: node, Args: args}
+		// 先续接分段尾（如 模块.拆分文本(…)按(…)成数组()），再处理其余后缀，
+		// 与 parsePostfix 的 LPAREN 分支及 Rust parse_segmented_tail 对齐。
+		tailed := p.parseSegmentedTail(call)
+		return p.parsePostfix(tailed)
 	}
 	return p.parsePostfix(node)
 }

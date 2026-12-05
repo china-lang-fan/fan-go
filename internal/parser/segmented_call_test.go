@@ -79,3 +79,59 @@ func TestThreeSegmentCallInsideBody(t *testing.T) {
 		t.Fatalf("根段名错误：%+v", root.Callee)
 	}
 }
+
+// 模块限定的分段调用（模块.根(…)连接段(…)末段()）此前在 parseMember 处断成两条语句，
+// 导致求值期报「模块没有公开成员」。这里锁定修复后应解析为单一语句、根段为模块成员调用。
+func TestModuleQualifiedSegmentedCall(t *testing.T) {
+	src := `变量 a = 字符串模块.拆分文本("a b")按(" ")成数组()`
+	prog := mustParse(t, src)
+	if len(prog.Statements) != 1 {
+		t.Fatalf("应只解析为一条语句，实际 %d 条", len(prog.Statements))
+	}
+	decl, ok := prog.Statements[0].(*ast.VarDecl)
+	if !ok {
+		t.Fatalf("应为变量声明，实际 %T", prog.Statements[0])
+	}
+	// 末段是空参分段调用
+	last, ok := decl.Value.(*ast.ImplicitReceiverCallExpr)
+	if !ok {
+		t.Fatalf("末段应为分段调用，实际 %T", decl.Value)
+	}
+	if last.Name != "成数组" {
+		t.Fatalf("末段名错误：%s", last.Name)
+	}
+	middle, ok := last.Receiver.(*ast.ImplicitReceiverCallExpr)
+	if !ok || middle.Name != "按" {
+		t.Fatalf("第二段解析错误：%+v", last.Receiver)
+	}
+	root, ok := middle.Receiver.(*ast.CallExpr)
+	if !ok {
+		t.Fatalf("根段应为普通调用，实际 %T", middle.Receiver)
+	}
+	member, ok := root.Callee.(*ast.MemberExpr)
+	if !ok || member.Name != "拆分文本" {
+		t.Fatalf("根段应为模块成员 拆分文本，实际 %+v", root.Callee)
+	}
+}
+
+// 模块限定 + MEMBER 连接词（的）的分段调用，确认原有路径不回归。
+func TestModuleQualifiedMemberConnectorSegmentedCall(t *testing.T) {
+	src := `变量 a = 工具.求([3, 9, 2])的最大值()`
+	prog := mustParse(t, src)
+	if len(prog.Statements) != 1 {
+		t.Fatalf("应只解析为一条语句，实际 %d 条", len(prog.Statements))
+	}
+	decl := prog.Statements[0].(*ast.VarDecl)
+	last, ok := decl.Value.(*ast.ImplicitReceiverCallExpr)
+	if !ok || last.Name != "最大值" || last.Connector != "的" {
+		t.Fatalf("末段应为 连接词 的 + 最大值 分段调用，实际 %+v", decl.Value)
+	}
+	root, ok := last.Receiver.(*ast.CallExpr)
+	if !ok {
+		t.Fatalf("根段应为普通成员调用，实际 %T", last.Receiver)
+	}
+	member, ok := root.Callee.(*ast.MemberExpr)
+	if !ok || member.Name != "求" {
+		t.Fatalf("根段应为模块成员 求，实际 %+v", root.Callee)
+	}
+}
