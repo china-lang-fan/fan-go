@@ -18,7 +18,7 @@ const (
 	TypeError  DeclType = "错误"
 	TypeByte   DeclType = "字节"
 	TypeChar   DeclType = "字符"
-	TypeHandle DeclType = "句柄"
+	TypeHandle DeclType = "指针"
 )
 
 type Position struct {

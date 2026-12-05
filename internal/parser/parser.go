@@ -1349,7 +1349,7 @@ func (p *Parser) parsePrefix() ast.Expression {
 		p.next()
 		return node
 	case token.TYPE_HANDLE:
-		node := &ast.Identifier{Position: pos, Name: "句柄"}
+		node := &ast.Identifier{Position: pos, Name: "指针"}
 		p.next()
 		return node
 	case token.INC:

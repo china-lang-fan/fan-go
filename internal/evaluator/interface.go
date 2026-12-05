@@ -325,12 +325,24 @@ func valueIsType(value object.Object, typeName string, env *Environment) bool {
 		}
 	}
 	if _, namedDecl := env.Runtime().namedTypes[typeName]; namedDecl {
-		if namedType, ok := env.Runtime().namedTypes[typeName]; ok && namedType.IsUnion {
+		namedType := env.Runtime().namedTypes[typeName]
+		if namedType.IsUnion {
 			if named, isNamedVal := value.(*object.Named); isNamedVal && named.TypeName == typeName {
 				return true
 			}
 			_, matched := unionMatchMember(namedType.BaseType, value, env)
 			return matched
+		}
+		// 非联合命名类型：Go 式可赋值性。底层为基本类型时，裸底层值（非异名命名类型）
+		// 判定为真；异名命名类型之间保持名义区分。
+		inner := unwrapNamed(value)
+		isForeignNamed := false
+		if n, ok := value.(*object.Named); ok && n.TypeName != typeName {
+			isForeignNamed = true
+		}
+		if baseKind, ok := primitiveKindFromName(string(namedType.BaseType)); ok &&
+			!isForeignNamed && runtimeTypeName(inner) == baseKind {
+			return true
 		}
 		return false
 	}

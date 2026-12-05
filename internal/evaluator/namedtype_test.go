@@ -30,11 +30,23 @@ func TestNamedTypeConversionCall(t *testing.T) {
 	}
 }
 
-func TestNamedTypeStrictIdentity(t *testing.T) {
-	src := `类型 状态 整数
+func TestNamedTypeAssignability(t *testing.T) {
+	// Go 式可赋值性：裸底层整数可直接用于底层为整数的命名类型，无需显式转换。
+	res, err := runSource(t, `类型 状态 整数
 变量 状态 x = 1
-x`
-	mustError(t, src, "需显式转换")
+x`)
+	if err != nil {
+		t.Fatalf("裸底层值应可直接赋给命名类型，实际报错：%v", err)
+	}
+	if n, ok := res.(*object.Integer); !ok || n.Value != 1 {
+		t.Fatalf("裸值赋值结果错误：%v", res)
+	}
+	// 异名命名类型即便底层相同也不隐式互赋，仍要求显式转换。
+	mustError(t, `类型 状态 整数
+类型 编号 整数
+变量 编号 y = 编号(1)
+变量 状态 z = y
+z`, "需显式转换")
 }
 
 func TestNamedTypeExplicitDecl(t *testing.T) {
@@ -53,7 +65,7 @@ func TestNamedTypeIsKeyword(t *testing.T) {
 	cases := map[string]bool{
 		`有效 是 状态`:  true,
 		`有效 是 整数`:  true,
-		`1 是 状态`:   false,
+		`1 是 状态`:   true, // Go 式可赋值性：裸底层值也认可
 		`无效 是 字符串`: false,
 	}
 	for src, want := range cases {

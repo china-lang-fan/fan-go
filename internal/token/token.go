@@ -145,7 +145,7 @@ var keywords = map[string]Type{
 	"错误":   TYPE_ERROR,
 	"字节":   TYPE_BYTE,
 	"字符":   TYPE_CHAR,
-	"句柄":   TYPE_HANDLE,
+	"指针":   TYPE_HANDLE,
 	"真":    TRUE,
 	"假":    FALSE,
 	"空":    NIL,

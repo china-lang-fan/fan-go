@@ -33,7 +33,9 @@ func primitiveKindFromName(name string) (string, bool) {
 		return "byte", true
 	case "字符":
 		return "char", true
-	case "句柄":
+	// `指针` 是内建类型关键字；`句柄` 作为 FFI 表层命名类型（定义 类型 句柄 为 指针）
+	// 保留同义映射，使 值 是 句柄 仍能识别到底层 handle 种类。
+	case "指针", "句柄":
 		return "handle", true
 	}
 	return "", false

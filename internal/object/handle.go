@@ -42,5 +42,5 @@ func (h *Handle) Kind() Kind { return KindHandle }
 
 // Inspect 不暴露可参与运算的地址，只给种类与 id，便于排查又无法被误用为指针。
 func (h *Handle) Inspect() string {
-	return fmt.Sprintf("句柄(%s#%d)", h.KindTag, h.ID)
+	return fmt.Sprintf("指针(%s#%d)", h.KindTag, h.ID)
 }

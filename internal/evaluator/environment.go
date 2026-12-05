@@ -378,7 +378,7 @@ func checkSingleDeclType(dt ast.DeclType, val object.Object, env *Environment) e
 		if val.Kind() == object.KindHandle {
 			return nil
 		}
-		return fmt.Errorf("类型不匹配：声明为 句柄，实际为 %s", val.Kind())
+		return fmt.Errorf("类型不匹配：声明为 指针，实际为 %s", val.Kind())
 	default:
 		if val.Kind() == object.KindNil {
 			return nil
@@ -400,7 +400,17 @@ func checkSingleDeclType(dt ast.DeclType, val object.Object, env *Environment) e
 					}
 					return fmt.Errorf("类型不匹配：声明为 %s（%s），实际为 %s", dt, formatDeclType(namedType.BaseType), val.Kind())
 				}
-				// 普通命名类型：不允许隐式从底层类型赋值，需显式 类型名(值) 转换。
+				// 普通命名类型：Go 式可赋值性。唯一底层为基本类型时，裸底层值（非异名
+				// 命名类型）可直接用于此命名类型位置；异名命名类型之间仍要求显式转换。
+				inner := unwrapNamed(val)
+				isForeignNamed := false
+				if n, ok := val.(*object.Named); ok && n.TypeName != string(dt) {
+					isForeignNamed = true
+				}
+				if baseKind, ok := primitiveKindFromName(string(namedType.BaseType)); ok &&
+					!isForeignNamed && runtimeTypeName(inner) == baseKind {
+					return nil
+				}
 				return fmt.Errorf("类型不匹配：声明为 %s，实际为 %s（需显式转换）", dt, val.Kind())
 			}
 			// 声明的类型名可能是接口：按方法集做结构化满足检查（含签名）。
