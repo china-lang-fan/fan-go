@@ -185,6 +185,38 @@ func TestComparisonTypeMismatch(t *testing.T) {
 	mustError(t, `真 == 1`, "不同类型不可比较")
 }
 
+// 空值只与空值相等；与任意非空引用类型（模型实例等）比较应得布尔而非报错，
+// 与 fan-rust 的 eq 语义对齐，支撑 `X != 空` 判空惯用法。
+func TestEqualityWithNil(t *testing.T) {
+	mustBool(t, `空 == 空`, true)
+	mustBool(t, `1 != 空`, true)
+	mustBool(t, `1 == 空`, false)
+	mustBool(t, `"x" != 空`, true)
+	mustBool(t, `[1] == 空`, false)
+	mustBool(t, `定义 模型 节点
+    公开 属性 整数 值
+    公开 属性 任意 下一
+结束
+定义 节点 的 方法 初始化(整数 值，任意 下一)
+    自己.值 = 值
+    自己.下一 = 下一
+结束
+变量 尾 = 节点(1, 空)
+变量 头 = 节点(2, 尾)
+尾.下一 == 空`, true)
+	mustBool(t, `定义 模型 节点
+    公开 属性 整数 值
+    公开 属性 任意 下一
+结束
+定义 节点 的 方法 初始化(整数 值，任意 下一)
+    自己.值 = 值
+    自己.下一 = 下一
+结束
+变量 尾 = 节点(1, 空)
+变量 头 = 节点(2, 尾)
+头.下一 != 空`, true)
+}
+
 func TestTernary(t *testing.T) {
 	mustInt(t, "真 ? 1 : 2", 1)
 	mustInt(t, "假 ? 1 : 2", 2)

@@ -687,11 +687,10 @@ func evalBitwiseBinary(pos ast.Position, left, right object.Object, op string) (
 func evalEq(pos ast.Position, left, right object.Object) (object.Object, error) {
 	left = unwrapNamed(left)
 	right = unwrapNamed(right)
-	if left.Kind() == object.KindError && right.Kind() == object.KindNil {
-		return object.False, nil
-	}
-	if left.Kind() == object.KindNil && right.Kind() == object.KindError {
-		return object.False, nil
+	// 空值只与空值相等；与任意非空值比较都得到「不相等」而不是报错，与 fan-rust 对齐。
+	// 标准库与示例大量使用 `X != 空` 判断可选值（含模型实例、句柄等引用类型）是否存在。
+	if left.Kind() == object.KindNil || right.Kind() == object.KindNil {
+		return object.BoolOf(left.Kind() == object.KindNil && right.Kind() == object.KindNil), nil
 	}
 	// 整数家族（整数/字节）与字符（可比较码点）等值比较
 	if lv, lok := intValue(left); lok {
