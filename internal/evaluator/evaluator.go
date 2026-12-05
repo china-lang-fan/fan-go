@@ -12,6 +12,23 @@ type EvalError struct {
 	Pos    ast.Position
 	Reason string
 	Stack  []object.StackFrame
+	// Code 稳定英文错误码（无码为空串）。与 object 包错误码常量对齐。
+	Code string
+	// Recoverable 是否可被凡语 稍后/恢复 接管。默认 false（致命），
+	// 仅显式标记的可恢复原生错误为 true。
+	Recoverable bool
+}
+
+// WithCode 挂稳定英文错误码并返回自身（链式构造）。
+func (e *EvalError) WithCode(code string) *EvalError {
+	e.Code = code
+	return e
+}
+
+// MarkRecoverable 标记为可被 稍后/恢复 接管并返回自身。
+func (e *EvalError) MarkRecoverable() *EvalError {
+	e.Recoverable = true
+	return e
 }
 
 func (e *EvalError) Error() string {

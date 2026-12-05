@@ -71,6 +71,45 @@ func TestCrashBuildsErrorObject(t *testing.T) {
 	}
 }
 
+func TestCrashPassthroughKeepsCode(t *testing.T) {
+	// 崩溃了 实参已是错误值时原样透传，错误码不在崩溃过程中丢失。
+	src := strings.Join([]string{
+		`函数 f()`,
+		`    稍后 函数()`,
+		`        全局错误 = 恢复()`,
+		`    结束`,
+		`    崩溃了(错误("磁盘满", "IO_FULL"))`,
+		`结束`,
+		`变量 全局错误 = 空`,
+		`f()`,
+		`全局错误.错误码`,
+	}, "\n")
+	res, err := runSource(t, src)
+	if err != nil {
+		t.Fatalf("运行错误：%v", err)
+	}
+	if res.Inspect() != `IO_FULL` {
+		t.Fatalf("透传应保留错误码，实际 %s", res.Inspect())
+	}
+}
+
+func TestErrorCodeOf(t *testing.T) {
+	// panicSignal 携带的带码错误对象可经 ErrorCodeOf 提取。
+	src := `崩溃了(错误("x", "ENGINE_UNSUPPORTED"))`
+	_, err := runSource(t, src)
+	if err == nil {
+		t.Fatal("未恢复的崩溃应返回错误")
+	}
+	if code := ErrorCodeOf(err); code != object.EngineUnsupported {
+		t.Fatalf("应提取 ENGINE_UNSUPPORTED，实际 %q", code)
+	}
+	// 普通致命 EvalError 无码。
+	plain := &EvalError{Reason: "普通错误"}
+	if code := ErrorCodeOf(plain); code != "" {
+		t.Fatalf("普通错误码应为空，实际 %q", code)
+	}
+}
+
 func TestDeferImmediateArguments(t *testing.T) {
 	src := strings.Join([]string{
 		`变量 结果 = ""`,

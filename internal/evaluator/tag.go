@@ -32,6 +32,16 @@ func (c *nativeCallable) Call(args []tagsys.Object) ([]tagsys.Object, error) {
 	}
 	values, err := c.fn(c.rt, callArgs)
 	if err != nil {
+		// 可恢复原生错误：转带码规范错误对象走 panic 轨，可被外层 稍后/恢复 接管。
+		// 普通原生错误（无 Recoverable 标记，含裸 error 与致命 EvalError）维持原样上抛，
+		// 默认致命、行为同现状；本期 Go 宿主暂无并发原生，白名单机制就位但默认不触发。
+		if evalErr, ok := err.(*EvalError); ok && evalErr.Recoverable {
+			errObj := object.NewError(evalErr.Reason)
+			if evalErr.Code != "" {
+				errObj = errObj.WithCode(evalErr.Code)
+			}
+			return nil, &panicSignal{value: errObj}
+		}
 		return nil, err
 	}
 	out := make([]tagsys.Object, len(values))

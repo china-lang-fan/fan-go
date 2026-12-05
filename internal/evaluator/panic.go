@@ -109,6 +109,9 @@ func prepareDeferredValueCall(rt *Runtime, node *ast.CallExpr, env *Environment)
 // evalCrash 实现内建函数 `崩溃了(错误描述)`：构造一个携带当前调用栈的规范
 // 错误对象，并以 panic 轨（panicSignal）抛出，可被上层 `稍后` 中的 `恢复()` 接管。
 // 仅接受单个参数，非字符串按文本化处理。
+//
+// 实参若已是一等错误值（*object.Error）则原样透传，保留其 Code/Details/Cause，
+// 仅在缺调用栈时补当前栈，避免把带码错误重新文本化而丢码；其它类型按文本新建错误值。
 func evalCrash(node *ast.CallExpr, env *Environment) (object.Object, error) {
 	if len(node.Args) != 1 {
 		return nil, &EvalError{
@@ -123,8 +126,17 @@ func evalCrash(node *ast.CallExpr, env *Environment) (object.Object, error) {
 	if value == nil {
 		value = object.Null
 	}
-	e := object.NewError(object.Format(value))
-	e.Stack = env.Runtime().Stack()
+	var e *object.Error
+	if typed, ok := value.(*object.Error); ok {
+		// 透传既有错误对象：保留 Code/Details/Cause，仅在缺栈时补当前调用栈。
+		e = typed
+		if len(e.Stack) == 0 {
+			e.Stack = env.Runtime().Stack()
+		}
+	} else {
+		e = object.NewError(object.Format(value))
+		e.Stack = env.Runtime().Stack()
+	}
 	return nil, &panicSignal{value: e}
 }
 
@@ -187,4 +199,21 @@ func evalRecover(rt *Runtime) object.Object {
 	value := frame.panic.value
 	frame.panic = nil
 	return value
+}
+
+// ErrorCodeOf 从求值错误中提取稳定英文错误码，无码返回空串。
+//
+// 供测试运行器等宿主侧按码判别（如 ENGINE_UNSUPPORTED 跳过），避免依赖中文消息子串。
+// 覆盖两条通道：未恢复崩溃透出的 *panicSignal（其 value 为带码 *object.Error），
+// 以及直接冒泡的 *EvalError（其 Code 字段）。
+func ErrorCodeOf(err error) string {
+	switch e := err.(type) {
+	case *panicSignal:
+		if objErr, ok := e.value.(*object.Error); ok {
+			return objErr.Code
+		}
+	case *EvalError:
+		return e.Code
+	}
+	return ""
 }

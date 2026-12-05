@@ -10,6 +10,7 @@ import (
 
 	"fan/internal/ast"
 	"fan/internal/evaluator"
+	"fan/internal/object"
 	"fan/internal/parser"
 )
 
@@ -46,7 +47,12 @@ func (r FileResult) Failed() bool {
 }
 
 // isEngineUnsupported 判断一条错误信息是否属于「当前引擎不支持、应跳过」。
-func isEngineUnsupported(reason string) bool {
+// 优先按稳定错误码 ENGINE_UNSUPPORTED 判定；消息子串匹配仅作未带码旧路径的兼容兜底。
+func isEngineUnsupported(err error) bool {
+	if evaluator.ErrorCodeOf(err) == object.EngineUnsupported {
+		return true
+	}
+	reason := err.Error()
 	return strings.Contains(reason, "仅支持虚拟机引擎") ||
 		strings.Contains(reason, "请使用 --engine=vm")
 }
@@ -150,7 +156,7 @@ func (r Runner) runFile(path string, root string) FileResult {
 	env.SetLoader(evaluator.NewLoaderForRuntime(rt, env.BaseDir))
 	if _, err := evaluator.Eval(prog, env); err != nil {
 		// 顶层即触发引擎能力缺失（如模块兜底抛错）：整文件按跳过处理。
-		if isEngineUnsupported(err.Error()) {
+		if isEngineUnsupported(err) {
 			return FileResult{Path: path, Skipped: []Skip{{
 				Name:   filepath.Base(path),
 				Reason: err.Error(),
@@ -166,7 +172,7 @@ func (r Runner) runFile(path string, root string) FileResult {
 	for _, tc := range cases {
 		if _, err := evaluator.Eval(&ast.CallExpr{Position: tc.Pos, Callee: &ast.Identifier{Position: tc.Pos, Name: tc.Name}}, env); err != nil {
 			reason := err.Error()
-			if isEngineUnsupported(reason) {
+			if isEngineUnsupported(err) {
 				result.Skipped = append(result.Skipped, Skip{Name: tc.Name, Pos: tc.Pos, Reason: reason})
 				continue
 			}
