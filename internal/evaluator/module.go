@@ -189,6 +189,16 @@ func (l *Loader) Load(importerBase string, path string) (*object.Module, error) 
 	}
 	prog, errs := parser.ParseProgram(string(data))
 	if len(errs) > 0 {
+		// fan-go 词法不识别协程关键字 启动：含协程语法的模块在解析期即失败。
+		// 标记 ENGINE_UNSUPPORTED，使测试运行器把依赖它的测试文件整文件跳过，
+		// 与「测试文件自身含 启动」的跳过处理保持一致，而不是记为失败。
+		if strings.Contains(string(data), "启动") {
+			return nil, (&EvalError{
+				Pos:    ast.Position{},
+				Reason: fmt.Sprintf("模块 %s 使用了协程并发（启动），仅支持虚拟机引擎，请使用 --engine=vm 运行", path),
+				Code:   object.EngineUnsupported,
+			}).MarkRecoverable()
+		}
 		return nil, fmt.Errorf("模块 %s 解析失败：%s", path, errs[0].Error())
 	}
 

@@ -122,3 +122,101 @@ func TestRunnerSetupError(t *testing.T) {
 		t.Fatalf("期望初始化失败，实际 %+v", results[0])
 	}
 }
+
+// 测试文件自身语法合法，但它导入的库模块含协程关键字 启动（fan-go 不识别）。
+// 这类「引擎能力缺失」应整文件跳过，而不是记为失败，与测试文件自身含 启动 的处理一致。
+func TestRunnerSkipsWhenImportedModuleUsesCoroutine(t *testing.T) {
+	dir := t.TempDir()
+	copySDKFile(t, dir, "基础/系统.凡")
+	copySDKFile(t, dir, "基础/测试.凡")
+
+	// 被测库模块：含 启动，fan-go 解析期失败，应被标记 ENGINE_UNSUPPORTED。
+	modDir := filepath.Join(dir, "库", "并发")
+	if err := os.MkdirAll(modDir, 0o700); err != nil {
+		t.Fatalf("建模块目录失败：%v", err)
+	}
+	modSrc := `导入 "并发/并发" 作为 并发
+公开 函数 跑()
+    变量 管 = 并发.创建管道(1)
+    变量 任务 = 启动 函数()
+        并发.发送(管, 1)
+    结束
+    并发.等待(任务)
+结束
+`
+	if err := os.WriteFile(filepath.Join(modDir, "协程.凡"), []byte(modSrc), 0o600); err != nil {
+		t.Fatalf("写入库模块失败：%v", err)
+	}
+
+	// 测试文件放临时目录根，base 即根，可根相对导入 基础/测试 与 库/并发/协程。
+	testSrc := `导入 "基础/测试" 作为 测试模块
+导入 "库/并发/协程" 作为 协程模块
+
+函数 测试协程()
+    测试模块.断言为真(真)
+结束
+`
+	if err := os.WriteFile(filepath.Join(dir, "协程_测试.凡"), []byte(testSrc), 0o600); err != nil {
+		t.Fatalf("写入测试文件失败：%v", err)
+	}
+
+	results, err := Runner{Out: &bytes.Buffer{}}.Run(dir)
+	if err != nil {
+		t.Fatalf("运行测试失败：%v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("结果数量为 %d，期望 1", len(results))
+	}
+	r := results[0]
+	if r.Failed() {
+		t.Fatalf("协程测试应跳过而非失败：%+v", r)
+	}
+	if len(r.Skipped) != 1 {
+		t.Fatalf("应跳过 1 项，实际 %+v", r.Skipped)
+	}
+}
+
+// 与协程无关的普通模块解析失败仍应记为 SetupError，不被 ENGINE_UNSUPPORTED 规则误吞。
+func TestRunnerImportedModuleParseErrorStillFails(t *testing.T) {
+	dir := t.TempDir()
+	copySDKFile(t, dir, "基础/系统.凡")
+	copySDKFile(t, dir, "基础/测试.凡")
+
+	modDir := filepath.Join(dir, "库", "普通")
+	if err := os.MkdirAll(modDir, 0o700); err != nil {
+		t.Fatalf("建模块目录失败：%v", err)
+	}
+	// 语法残缺且不含 启动，应走普通解析失败路径。
+	if err := os.WriteFile(filepath.Join(modDir, "坏模块.凡"), []byte("公开 函数 坏("), 0o600); err != nil {
+		t.Fatalf("写入库模块失败：%v", err)
+	}
+
+	testSrc := `导入 "基础/测试" 作为 测试模块
+导入 "库/普通/坏模块" 作为 坏模块
+
+函数 测试普通()
+    测试模块.断言为真(真)
+结束
+`
+	if err := os.WriteFile(filepath.Join(dir, "普通_测试.凡"), []byte(testSrc), 0o600); err != nil {
+		t.Fatalf("写入测试文件失败：%v", err)
+	}
+
+	results, err := Runner{Out: &bytes.Buffer{}}.Run(dir)
+	if err != nil {
+		t.Fatalf("运行测试失败：%v", err)
+	}
+	// 两个测试文件中，协程场景不存在；这里只有普通文件，应 SetupError 且不跳过。
+	var target *FileResult
+	for i := range results {
+		if strings.HasSuffix(results[i].Path, "普通_测试.凡") {
+			target = &results[i]
+		}
+	}
+	if target == nil {
+		t.Fatalf("未找到普通测试文件结果：%+v", results)
+	}
+	if target.SetupError == "" || len(target.Skipped) != 0 {
+		t.Fatalf("普通模块解析失败应记为 SetupError 且不跳过，实际 %+v", target)
+	}
+}
