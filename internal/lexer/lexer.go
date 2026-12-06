@@ -148,6 +148,9 @@ func (l *Lexer) readOperator() token.Token {
 		if l.peek(1) == '=' {
 			return l.emitAndAdvanceN(token.EQ, "==", 2)
 		}
+		if l.peek(1) == '>' {
+			return l.emitAndAdvanceN(token.FAT_ARROW, "=>", 2)
+		}
 		return l.emitAndAdvance(token.ASSIGN, "=")
 	case '!':
 		if l.peek(1) == '=' {

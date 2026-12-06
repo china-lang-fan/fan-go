@@ -99,6 +99,44 @@ func (p *Parser) loadNextToken() token.Token {
 	return p.l.NextToken()
 }
 
+// checkpoint 是解析快照，用于在 `( ... ) =>` 箭头 lambda 与普通括号表达式之间
+// 做有限回溯。Lexer 以值复制保存（其内部均为值类型切片/标量）。
+type checkpoint struct {
+	l              lexer.Lexer
+	cur            token.Token
+	peek           token.Token
+	peek2          token.Token
+	peek3          token.Token
+	errors         Errors
+	parenDepth     int
+	implicitCallOK bool
+}
+
+func (p *Parser) save() checkpoint {
+	return checkpoint{
+		l:              *p.l,
+		cur:            p.cur,
+		peek:           p.peek,
+		peek2:          p.peek2,
+		peek3:          p.peek3,
+		errors:         append(Errors(nil), p.errors...),
+		parenDepth:     p.parenDepth,
+		implicitCallOK: p.implicitCallOK,
+	}
+}
+
+func (p *Parser) restore(cp checkpoint) {
+	l := cp.l
+	p.l = &l
+	p.cur = cp.cur
+	p.peek = cp.peek
+	p.peek2 = cp.peek2
+	p.peek3 = cp.peek3
+	p.errors = cp.errors
+	p.parenDepth = cp.parenDepth
+	p.implicitCallOK = cp.implicitCallOK
+}
+
 func ParseProgram(source string) (*ast.Program, Errors) {
 	p := New(source)
 	prog := p.ParseProgram()
@@ -1333,6 +1371,30 @@ func (p *Parser) parsePrefix() ast.Expression {
 			p.next()
 			return p.parseExpression(LOWEST)
 		}
+		// 档位 3：单参数省略括号的 lambda，`x => 表达式`。
+		// 仅当标识符后紧跟胖箭头时成立，普通标识符表达式不受影响。
+		if p.peek.Type == token.FAT_ARROW {
+			name := p.cur.Literal
+			p.next() // 吃掉标识符
+			p.next() // 吃掉 =>
+			bodyExpr := p.parseExpression(LOWEST)
+			if bodyExpr == nil {
+				return nil
+			}
+			litPos := pos
+			return &ast.FunctionLiteral{
+				Position: litPos,
+				Params: []ast.Parameter{
+					{Name: name, Type: ast.TypeAny},
+				},
+				Body: &ast.BlockStmt{
+					Position: litPos,
+					Statements: []ast.Statement{
+						&ast.ReturnStmt{Position: litPos, Values: []ast.Expression{bodyExpr}},
+					},
+				},
+			}
+		}
 		node := &ast.Identifier{Position: pos, Name: p.cur.Literal}
 		p.next()
 		return node
@@ -1404,6 +1466,13 @@ func (p *Parser) parsePrefix() ast.Expression {
 	case token.FUNCTION:
 		return p.parseFunctionLiteral()
 	case token.LPAREN:
+		// 先尝试按箭头 lambda `(参数) => 表达式` 解析；若 `)` 后不是 =>，
+		// 回溯到起点按普通括号表达式处理。
+		cp := p.save()
+		if lam := p.tryParseLambda(); lam != nil {
+			return lam
+		}
+		p.restore(cp)
 		p.parenDepth++
 		p.next()
 		expr := p.parseExpression(LOWEST)
@@ -2117,6 +2186,99 @@ func (p *Parser) parseFunctionLiteral() *ast.FunctionLiteral {
 		return nil
 	}
 	return &ast.FunctionLiteral{Position: pos, Params: params, Body: body, ReturnTypes: retTypes}
+}
+
+// tryParseLambda 尝试解析箭头 lambda：`(参数) => 表达式`。
+// 仅当 `)` 后确为胖箭头时成功返回，否则返回 nil（调用方据此回溯）。
+// 表达式体被包成单条 `返回` 的函数体，复用现有函数值的求值路径。
+func (p *Parser) tryParseLambda() ast.Expression {
+	if p.cur.Type != token.LPAREN {
+		return nil
+	}
+	pos := ast.Position{Line: p.cur.Line, Column: p.cur.Column}
+	params, ok := p.parseLambdaParams()
+	if !ok {
+		return nil
+	}
+	// 关键判定：右括号后必须紧跟胖箭头，否则不是 lambda。
+	if p.cur.Type != token.FAT_ARROW {
+		return nil
+	}
+	p.next()
+	bodyExpr := p.parseExpression(LOWEST)
+	if bodyExpr == nil {
+		return nil
+	}
+	return &ast.FunctionLiteral{
+		Position: pos,
+		Params:   params,
+		Body: &ast.BlockStmt{
+			Position:   pos,
+			Statements: []ast.Statement{&ast.ReturnStmt{Position: pos, Values: []ast.Expression{bodyExpr}}},
+		},
+	}
+}
+
+// parseLambdaParams 解析 lambda 参数表，支持两档：
+// - 带类型：`(整数 x, 字符串 y)`，复用类型在前的规则；
+// - 裸标识符：`(x, y)`，按未标注动态类型（任意）处理。
+func (p *Parser) parseLambdaParams() ([]ast.Parameter, bool) {
+	if p.cur.Type != token.LPAREN {
+		return nil, false
+	}
+	p.parenDepth++
+	p.next()
+	var params []ast.Parameter
+	for {
+		if p.cur.Type == token.RPAREN {
+			p.parenDepth--
+			p.next()
+			return params, true
+		}
+		var param ast.Parameter
+		// 普通标识符既可能是裸参数名 `(x)`，也可能是「类型 名字」里的类型名。
+		// 以前瞻区分：标识符后紧跟 ) 或 , 说明它本身就是裸参数名。
+		bareIdent := p.cur.Type == token.IDENT &&
+			(p.peek.Type == token.RPAREN || p.peek.Type == token.COMMA)
+		if bareIdent {
+			param = ast.Parameter{Name: p.cur.Literal, Type: ast.TypeAny}
+			p.next()
+		} else if isTypePositionToken(p.cur.Type) {
+			dt := p.parseTypeUnion()
+			if strings.Contains(string(dt), "|") {
+				p.addError(p.cur, "lambda 参数不允许匿名联合类型，请先用「定义 类型」起别名")
+				p.parenDepth--
+				return nil, false
+			}
+			if p.cur.Type != token.IDENT && p.cur.Type != token.SELF {
+				p.addError(p.cur, "类型后应为参数名（标识符）")
+				p.parenDepth--
+				return nil, false
+			}
+			param = ast.Parameter{Name: p.cur.Literal, Type: dt}
+			p.next()
+		} else if p.cur.Type == token.IDENT {
+			param = ast.Parameter{Name: p.cur.Literal, Type: ast.TypeAny}
+			p.next()
+		} else {
+			p.addError(p.cur, "lambda 参数应为「类型 名字」或裸标识符（如 (整数 x) 或 (x)）")
+			p.parenDepth--
+			return nil, false
+		}
+		params = append(params, param)
+		switch p.cur.Type {
+		case token.COMMA:
+			p.next()
+		case token.RPAREN:
+			p.parenDepth--
+			p.next()
+			return params, true
+		default:
+			p.addError(p.cur, "lambda 参数列表应以 , 分隔或以 ) 结束")
+			p.parenDepth--
+			return nil, false
+		}
+	}
 }
 
 func (p *Parser) parseReturnTypes() ([]ast.DeclType, bool) {
