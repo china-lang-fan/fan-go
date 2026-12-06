@@ -9,10 +9,11 @@ import (
 type HandleKind string
 
 const (
-	HandleKindLibrary HandleKind = "库"
-	HandleKindSymbol  HandleKind = "符号"
-	HandleKindMemory  HandleKind = "内存"
-	HandleKindLayout  HandleKind = "布局"
+	HandleKindLibrary  HandleKind = "库"
+	HandleKindSymbol   HandleKind = "符号"
+	HandleKindMemory   HandleKind = "内存"
+	HandleKindLayout   HandleKind = "布局"
+	HandleKindCallback HandleKind = "回调"
 )
 
 // 句柄 id 的进程内单调来源。句柄可能被复制（浅拷贝共享同一登记项），

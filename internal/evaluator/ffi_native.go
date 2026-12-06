@@ -125,18 +125,20 @@ func (l *structLayout) field(name string) *field {
 // ffiRegistry 登记已加载库、函数符号与原生内存。库句柄用 uintptr 持有，
 // purego 的 Dlopen 返回的句柄在 Dlclose 前有效；这里显式保活直到关闭。
 type ffiRegistry struct {
-	mu      sync.Mutex
-	libs    map[uint64]uintptr
-	syms    map[uint64]*symEntry
-	mems    map[uint64]*memEntry
-	layouts map[uint64]*structLayout
+	mu        sync.Mutex
+	libs      map[uint64]uintptr
+	syms      map[uint64]*symEntry
+	mems      map[uint64]*memEntry
+	layouts   map[uint64]*structLayout
+	callbacks map[uint64]*callbackEntry
 }
 
 var ffiReg = &ffiRegistry{
-	libs:    map[uint64]uintptr{},
-	syms:    map[uint64]*symEntry{},
-	mems:    map[uint64]*memEntry{},
-	layouts: map[uint64]*structLayout{},
+	libs:      map[uint64]uintptr{},
+	syms:      map[uint64]*symEntry{},
+	mems:      map[uint64]*memEntry{},
+	layouts:   map[uint64]*structLayout{},
+	callbacks: map[uint64]*callbackEntry{},
 }
 
 func asHandle(o object.Object) (*object.Handle, error) {
@@ -242,8 +244,18 @@ func handleToPointer(o object.Object) (unsafe.Pointer, error) {
 	if !ok {
 		return nil, fmt.Errorf("指针参数必须是句柄或空，实际为 %s", o.Kind())
 	}
+	// 回调句柄本身即函数指针：封送到它登记的 C 跳板地址，可直接作为 ptr 实参。
+	if h.KindTag == object.HandleKindCallback {
+		ffiReg.mu.Lock()
+		entry, ok := ffiReg.callbacks[h.ID]
+		ffiReg.mu.Unlock()
+		if !ok {
+			return nil, fmt.Errorf("回调句柄无效或已释放")
+		}
+		return unsafe.Pointer(entry.addr), nil //nolint:govet // 跳板地址由 purego 保活，仅作 C 函数指针传递
+	}
 	if h.KindTag != object.HandleKindMemory {
-		return nil, fmt.Errorf("只有内存句柄能作为指针参数传递")
+		return nil, fmt.Errorf("只有内存/回调句柄能作为指针参数传递")
 	}
 	return ffiReg.memPtr(h.ID)
 }
@@ -697,4 +709,6 @@ func init() {
 	RegisterNativeFunction("ffi.cstring", nativeFFICString)
 	RegisterNativeFunction("ffi.attachSize", nativeFFIAttachSize)
 	RegisterNativeFunction("ffi.toCString", nativeFFIToCString)
+	RegisterNativeFunction("ffi.newCallback", nativeFFINewCallback)
+	RegisterNativeFunction("ffi.freeCallback", nativeFFIFreeCallback)
 }
