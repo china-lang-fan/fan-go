@@ -48,11 +48,17 @@ jobs:
 
       # GoReleaser 按 .goreleaser.yml 把 sdk/** 打进安装包，
       # 这里把共享标准库组装成它期望的 sdk/ 目录布局。
+      # fan-sdk 已扁平化：模块主题目录（基础/、数学/ 等）与 测试/ 直接位于仓库根，
+      # 不再有 库/ 这层前缀；sdkpath 以 基础/系统.凡 作为 SDK 根锚点。
       - name: 组装标准库到 sdk/
         run: |
           mkdir -p sdk
-          cp -R fan-sdk/库 fan-sdk/测试 sdk/
+          # 只复制目录（模块主题目录 + 测试），排除 .git，保持 sdk/ 即 SDK 根布局。
+          find fan-sdk -mindepth 1 -maxdepth 1 -type d ! -name .git -exec cp -R {} sdk/ \;
           cp fan-sdk/README.md fan-sdk/LICENSE sdk/
+          # 锚点校验：布局不符应立即失败，而不是打出缺标准库的包。
+          test -f sdk/基础/系统.凡
+          test -d sdk/测试
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
