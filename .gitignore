@@ -37,3 +37,9 @@ go.work.sum
 
 # GoReleaser output
 /dist/
+
+# CI 发布流水线的临时标准库：fan-sdk 由 actions/checkout 检出到仓库内，
+# sdk/ 由 release.yml 组装给 GoReleaser 打包，二者都不入库；忽略它们可避免
+# GoReleaser 的 git dirty 检查因未跟踪文件而失败。
+/fan-sdk/
+/sdk/
