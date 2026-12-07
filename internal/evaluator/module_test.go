@@ -341,3 +341,86 @@ func TestImportAmbiguousBareNameErrors(t *testing.T) {
 		t.Fatalf("限定访问结果错误：%s", res.Inspect())
 	}
 }
+
+// TestDependencyDirsFollowsSymlink 验证 依赖/ 下以符号链接安装的第三方包根
+// 能被识别（fan-mod 标准安装产物即软链）。DirEntry.IsDir() 不跟随软链，
+// 必须用 os.Stat 跟随，否则包根会被漏掉。
+func TestDependencyDirsFollowsSymlink(t *testing.T) {
+	project := t.TempDir()
+
+	// 真实包目录（模拟 fan-mod 只读工作树），内含一个根相对模块。
+	pkgReal := t.TempDir()
+	modulePath := filepath.Join(pkgReal, "界面")
+	if err := os.MkdirAll(modulePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modulePath, "工具.凡"),
+		[]byte("公开 函数 问候() -> 字符串\n    返回 \"好\"\n结束\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 项目的 依赖/fan-ui 软链指向真实包目录。
+	depsDir := filepath.Join(project, "依赖")
+	if err := os.MkdirAll(depsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(depsDir, "fan-ui")
+	if err := os.Symlink(pkgReal, link); err != nil {
+		t.Skipf("当前环境不支持符号链接：%v", err)
+	}
+
+	roots := dependencyDirs(project)
+	found := false
+	for _, root := range roots {
+		if root == link {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("软链形式的依赖包根应被识别，实际 roots=%v", roots)
+	}
+}
+
+// TestSymlinkedDependencyImport 端到端验证：依赖以软链安装时，包内根相对模块
+// （含模块间互相根相对导入）能被加载，对齐 fan-ui 经 fan 模块安装后的真实场景。
+func TestSymlinkedDependencyImport(t *testing.T) {
+	project := t.TempDir()
+
+	pkgReal := t.TempDir()
+	uiDir := filepath.Join(pkgReal, "界面")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 底层模块与引用它的上层模块（验证包内根相对互引）。
+	if err := os.WriteFile(filepath.Join(uiDir, "底层.凡"),
+		[]byte("公开 函数 版本号() -> 整数\n    返回 7\n结束\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(uiDir, "上层.凡"),
+		[]byte("导入 \"界面/底层\" 作为 底层\n公开 函数 取版本() -> 整数\n    返回 底层.版本号()\n结束\n"),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	depsDir := filepath.Join(project, "依赖")
+	if err := os.MkdirAll(depsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(depsDir, "fan-ui")
+	if err := os.Symlink(pkgReal, link); err != nil {
+		t.Skipf("当前环境不支持符号链接：%v", err)
+	}
+
+	loader := NewLoader(project)
+	mod, err := loader.Load(project, filepath.Join("依赖", "fan-ui", "界面", "上层"))
+	if err != nil {
+		t.Fatalf("软链依赖的包内互引模块应可加载：%v", err)
+	}
+	fn, ok := mod.Exports["取版本"]
+	if !ok {
+		t.Fatalf("缺少导出函数 取版本，实际导出：%v", mod.Exports)
+	}
+	if fn == nil {
+		t.Fatal("取版本 为空")
+	}
+}

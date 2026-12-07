@@ -104,8 +104,12 @@ func dependencyDirs(base string) []string {
 			}
 			roots := make([]string, 0, len(entries))
 			for _, entry := range entries {
-				if entry.IsDir() {
-					roots = append(roots, filepath.Join(deps, entry.Name()))
+				// fan-mod 把依赖包安装为指向只读工作树的符号链接，DirEntry.IsDir()
+				// 基于 lstat 对软链返回 false；须用 os.Stat 跟随软链判断真实目标是否
+				// 目录，与 Rust 端 Path::is_dir()（同样跟随软链）行为对齐。
+				path := filepath.Join(deps, entry.Name())
+				if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
+					roots = append(roots, path)
 				}
 			}
 			sort.Strings(roots)
