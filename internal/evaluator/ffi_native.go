@@ -372,7 +372,7 @@ func nativeFFIOpen(_ *Runtime, args []object.Object) ([]object.Object, error) {
 	if !ok {
 		return ffiFail("ffi.open 需要字符串路径参数"), nil
 	}
-	handle, err := purego.Dlopen(path.Value, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	handle, err := dlOpen(path.Value)
 	if err != nil {
 		return ffiFail("加载动态库失败：" + err.Error()), nil
 	}
@@ -427,7 +427,7 @@ func nativeFFISymbol(_ *Runtime, args []object.Object) ([]object.Object, error) 
 	if !exists {
 		return ffiFail("库句柄无效或已关闭"), nil
 	}
-	addr, err := purego.Dlsym(libAddr, name.Value)
+	addr, err := dlSym(libAddr, name.Value)
 	if err != nil {
 		return ffiFail("找不到符号 " + name.Value + "：" + err.Error()), nil
 	}
